@@ -38,6 +38,7 @@ struct clip_context_params {
     int image_min_tokens;
     int image_max_tokens;
     bool warmup;
+    const char * backend; // explicit backend/device for mmproj (nullptr = auto)
     ggml_backend_sched_eval_callback cb_eval;
     void * cb_eval_user_data;
 };

@@ -37,6 +37,20 @@ Built upon `clip.cpp` (similar to `llava.cpp`), `libmtmd` offers several advanta
 - **Improved UX/DX:** Features a more intuitive API, inspired by the `Processor` class in the Hugging Face `transformers` library.
 - **Flexibility:** Designed to support multiple input types (text, audio, images) while respecting the wide variety of chat templates used by different models.
 
+## mmproj backend selection
+
+By default, the multimodal projector uses the same GPU/CPU choice as controlled by `--mmproj-offload`. To select a specific backend for the mmproj only (e.g. run base model on GPU while keeping mmproj on CPU), use `--mmproj-backend VALUE`:
+
+```sh
+# mmproj on CPU, base model on GPU
+llama-mtmd-cli -m model.gguf --mmproj mmproj.gguf --mmproj-backend CPU --image img.jpg -p "Describe"
+
+# mmproj on specific device (e.g. second GPU)
+llama-mtmd-cli -m model.gguf --mmproj mmproj.gguf --mmproj-backend 1 --image img.jpg -p "Describe"
+```
+
+Use `--list-devices` to see available device names.
+
 ## How to obtain `mmproj`
 
 Multimodal projector (`mmproj`) files are specific to each model architecture.

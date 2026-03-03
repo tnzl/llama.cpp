@@ -96,6 +96,9 @@ struct mtmd_context_params {
     int image_min_tokens; // minimum number of tokens for image input (default: read from metadata)
     int image_max_tokens; // maximum number of tokens for image input (default: read from metadata)
 
+    // explicit backend/device for mmproj only (nullptr = auto, follows use_gpu and MTMD_BACKEND_DEVICE)
+    const char * backend;
+
     // callback function passed over to mtmd proper
     ggml_backend_sched_eval_callback cb_eval;
     void * cb_eval_user_data;

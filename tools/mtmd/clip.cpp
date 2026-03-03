@@ -165,7 +165,23 @@ struct clip_ctx {
         if (!backend_cpu) {
             throw std::runtime_error("failed to initialize CPU backend");
         }
-        if (ctx_params.use_gpu) {
+        // --mmproj-backend takes precedence over use_gpu and MTMD_BACKEND_DEVICE
+        if (ctx_params.backend != nullptr && ctx_params.backend[0] != '\0') {
+            const char * backend_name = ctx_params.backend;
+            // "CPU" (case-insensitive) => use CPU backend
+            if ((backend_name[0] == 'c' || backend_name[0] == 'C') &&
+                (backend_name[1] == 'p' || backend_name[1] == 'P') &&
+                (backend_name[2] == 'u' || backend_name[2] == 'U') &&
+                backend_name[3] == '\0') {
+                backend = nullptr; // will use backend_cpu below
+            } else {
+                backend = ggml_backend_init_by_name(backend_name, nullptr);
+                if (!backend) {
+                    LOG_WRN("%s: Warning: Failed to initialize mmproj backend \"%s\", falling back to CPU\n", __func__, backend_name);
+                    backend = nullptr;
+                }
+            }
+        } else if (ctx_params.use_gpu) {
             auto backend_name = std::getenv("MTMD_BACKEND_DEVICE");
             if (backend_name != nullptr) {
                 backend = ggml_backend_init_by_name(backend_name, nullptr);

@@ -70,6 +70,80 @@ void quantize_row_q4_0_ref(const float * GGML_RESTRICT x, block_q4_0 * GGML_REST
     }
 }
 
+void quantize_row_q4_hqq_ref(const float * GGML_RESTRICT x, block_q4_hqq * GGML_RESTRICT y, int64_t k) {
+    static const int qk = QK4_HQQ;
+    assert(k % qk == 0);
+
+    const int nb = k / qk;
+
+    for (int i = 0; i < nb; i++) {
+        const float * xb = x + i*qk;
+        float min = FLT_MAX;
+        float max = -FLT_MAX;
+
+        for (int j = 0; j < qk; j++) {
+            float v = xb[j];
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+
+        float scale = (max > min) ? (15.0f / (max - min)) : 1.0f;
+        float zero  = -min * scale;
+        uint8_t qtmp[qk];
+        const int n_iter = 3;
+
+        for (int it = 0; it < n_iter; it++) {
+
+            // Quantize with current params
+            for (int j = 0; j < qk; j++) {
+                float qf = xb[j] * scale + zero;
+                int qi = (int)roundf(qf);
+                qi = qi < 0 ? 0 : (qi > 15 ? 15 : qi);
+                qtmp[j] = (uint8_t)qi;
+            }
+
+            float sum_x  = 0.0f;
+            float sum_q  = 0.0f;
+            float sum_xx = 0.0f;
+            float sum_xq = 0.0f;
+
+            for (int j = 0; j < qk; j++) {
+                float xf = xb[j];
+                float qf = (float)qtmp[j];
+
+                sum_x  += xf;
+                sum_q  += qf;
+                sum_xx += xf * xf;
+                sum_xq += xf * qf;
+            }
+
+            float denom = qk * sum_xx - sum_x * sum_x;
+
+            if (fabsf(denom) > 1e-8f) {
+                scale = (qk * sum_xq - sum_x * sum_q) / denom;
+                zero  = (sum_q - scale * sum_x) / qk;
+            }
+        }
+        y[i].scale = GGML_FP32_TO_FP16(scale);
+        y[i].zero  = GGML_FP32_TO_FP16(zero);
+
+        for (int j = 0; j < qk/2; ++j) {
+
+            float qf0 = xb[j]         * scale + zero;
+            float qf1 = xb[j+qk/2]    * scale + zero;
+
+            int qi0 = (int)roundf(qf0);
+            int qi1 = (int)roundf(qf1);
+
+            qi0 = qi0 < 0 ? 0 : (qi0 > 15 ? 15 : qi0);
+            qi1 = qi1 < 0 ? 0 : (qi1 > 15 ? 15 : qi1);
+
+            y[i].qs[j]  = (uint8_t)qi0;
+            y[i].qs[j] |= (uint8_t)qi1 << 4;
+        }
+    }
+}
+
 void quantize_row_q4_1_ref(const float * GGML_RESTRICT x, block_q4_1 * GGML_RESTRICT y, int64_t k) {
     const int qk = QK4_1;
 
@@ -320,6 +394,27 @@ void dequantize_row_q4_0(const block_q4_0 * GGML_RESTRICT x, float * GGML_RESTRI
 
             y[i*qk + j + 0   ] = x0*d;
             y[i*qk + j + qk/2] = x1*d;
+        }
+    }
+}
+
+void dequantize_row_q4_hqq(const block_q4_hqq * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    static const int qk = QK4_HQQ;
+
+    assert(k % qk == 0);
+
+    const int nb = k / qk;
+
+    for (int i = 0; i < nb; i++) {
+        const float scale = GGML_FP16_TO_FP32(x[i].scale);
+        const float zero  = GGML_FP16_TO_FP32(x[i].zero);
+
+        for (int j = 0; j < qk/2; ++j) {
+            const int q0 = (x[i].qs[j] & 0x0F);
+            const int q1 = (x[i].qs[j] >>   4);
+
+            y[i*qk + j + 0   ] = (q0 - zero) / scale;
+            y[i*qk + j + qk/2] = (q1 - zero) / scale;
         }
     }
 }
@@ -1931,6 +2026,12 @@ size_t quantize_q4_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, 
         qrow += row_size;
     }
     return nrow * row_size;
+}
+
+size_t quantize_q4_hqq(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
+    (void)quant_weights; // imatrix not yet supported for Q4_HQQ
+    quantize_row_q4_hqq_ref(src, (block_q4_hqq *)dst, (int64_t)nrow * n_per_row);
+    return nrow * ggml_row_size(GGML_TYPE_Q4_HQQ, n_per_row);
 }
 
 static void quantize_row_q4_1_impl(const float * GGML_RESTRICT x, block_q4_1 * GGML_RESTRICT y, int64_t n_per_row, const float * quant_weights) {
@@ -5208,6 +5309,15 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
         case GGML_TYPE_Q4_1:
             {
                 VALIDATE_ROW_DATA_DM_F16_IMPL(block_q4_1, data, nb, d, m);
+            } break;
+        case GGML_TYPE_Q4_HQQ:
+            {
+                const block_q4_hqq * q = (const block_q4_hqq *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!validate_fp16(q[i].scale, i) || !validate_fp16(q[i].zero, i)) {
+                        return false;
+                    }
+                }
             } break;
         case GGML_TYPE_Q5_0:
             {
