@@ -13,7 +13,7 @@ To enable it, you can use one of the 2 methods below:
     - To load a model using `-hf` while using a custom mmproj file, use `--mmproj local_file.gguf`
 - Use `-m model.gguf` option with `--mmproj file.gguf` to specify text and multimodal projector respectively
 
-By default, multimodal projector will be offloaded to GPU. To disable this, add `--no-mmproj-offload`
+By default, multimodal projector will be offloaded to GPU. To disable this, add `--no-mmproj-offload`. To select a specific backend for the mmproj only (independent of the base model), use `--mmproj-backend VALUE` (e.g. `--mmproj-backend CPU`). Use `--list-devices` to see available devices.
 
 For example:
 

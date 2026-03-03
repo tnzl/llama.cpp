@@ -173,15 +173,17 @@ void ggml_vec_dot_q4_hqq_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs,
         const float zero  = GGML_CPU_FP16_TO_FP32(x[ib].zero);
         const float d8    = GGML_CPU_FP16_TO_FP32(y[ib].d);
 
-        float block_sum = 0;
+        int sumi = 0;
+        int sumy = 0;
         for (int j = 0; j < qk/2; ++j) {
-            const float q0 = (float)(x[ib].qs[j] & 0x0F);
-            const float q1 = (float)(x[ib].qs[j] >> 4);
+            const int q0 = (int)(x[ib].qs[j] & 0x0F);
+            const int q1 = (int)(x[ib].qs[j] >> 4);
 
-            block_sum += (q0 - zero) * (float)y[ib].qs[j] + (q1 - zero) * (float)y[ib].qs[j + qk/2];
+            sumi += q0 * (int)y[ib].qs[j] + q1 * (int)y[ib].qs[j + qk/2];
+            sumy += (int)y[ib].qs[j] + (int)y[ib].qs[j + qk/2];
         }
 
-        sumf += (d8 / scale) * block_sum;
+        sumf += (d8 / scale) * ((float)sumi - zero * (float)sumy);
     }
 
     *s = sumf;

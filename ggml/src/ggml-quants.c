@@ -72,37 +72,71 @@ void quantize_row_q4_0_ref(const float * GGML_RESTRICT x, block_q4_0 * GGML_REST
 
 void quantize_row_q4_hqq_ref(const float * GGML_RESTRICT x, block_q4_hqq * GGML_RESTRICT y, int64_t k) {
     static const int qk = QK4_HQQ;
-
     assert(k % qk == 0);
 
     const int nb = k / qk;
 
     for (int i = 0; i < nb; i++) {
+        const float * xb = x + i*qk;
         float min = FLT_MAX;
         float max = -FLT_MAX;
 
         for (int j = 0; j < qk; j++) {
-            const float v = x[i*qk + j];
+            float v = xb[j];
             if (v < min) min = v;
             if (v > max) max = v;
         }
 
-        const float scale = (max > min) ? (15.0f / (max - min)) : 1.0f;
-        const float zero  = -min * scale;
+        float scale = (max > min) ? (15.0f / (max - min)) : 1.0f;
+        float zero  = -min * scale;
+        uint8_t qtmp[qk];
+        const int n_iter = 3;
 
+        for (int it = 0; it < n_iter; it++) {
+
+            // Quantize with current params
+            for (int j = 0; j < qk; j++) {
+                float qf = xb[j] * scale + zero;
+                int qi = (int)roundf(qf);
+                qi = qi < 0 ? 0 : (qi > 15 ? 15 : qi);
+                qtmp[j] = (uint8_t)qi;
+            }
+
+            float sum_x  = 0.0f;
+            float sum_q  = 0.0f;
+            float sum_xx = 0.0f;
+            float sum_xq = 0.0f;
+
+            for (int j = 0; j < qk; j++) {
+                float xf = xb[j];
+                float qf = (float)qtmp[j];
+
+                sum_x  += xf;
+                sum_q  += qf;
+                sum_xx += xf * xf;
+                sum_xq += xf * qf;
+            }
+
+            float denom = qk * sum_xx - sum_x * sum_x;
+
+            if (fabsf(denom) > 1e-8f) {
+                scale = (qk * sum_xq - sum_x * sum_q) / denom;
+                zero  = (sum_q - scale * sum_x) / qk;
+            }
+        }
         y[i].scale = GGML_FP32_TO_FP16(scale);
         y[i].zero  = GGML_FP32_TO_FP16(zero);
 
         for (int j = 0; j < qk/2; ++j) {
-            const float x0 = x[i*qk + 0    + j] * scale + zero;
-            const float x1 = x[i*qk + qk/2 + j] * scale + zero;
 
-            int qi0 = (int)(x0 + 0.5f);
-            int qi1 = (int)(x1 + 0.5f);
-            if (qi0 < 0) qi0 = 0;
-            if (qi0 > 15) qi0 = 15;
-            if (qi1 < 0) qi1 = 0;
-            if (qi1 > 15) qi1 = 15;
+            float qf0 = xb[j]         * scale + zero;
+            float qf1 = xb[j+qk/2]    * scale + zero;
+
+            int qi0 = (int)roundf(qf0);
+            int qi1 = (int)roundf(qf1);
+
+            qi0 = qi0 < 0 ? 0 : (qi0 > 15 ? 15 : qi0);
+            qi1 = qi1 < 0 ? 0 : (qi1 > 15 ? 15 : qi1);
 
             y[i].qs[j]  = (uint8_t)qi0;
             y[i].qs[j] |= (uint8_t)qi1 << 4;
